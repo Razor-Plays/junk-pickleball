@@ -1114,10 +1114,14 @@
   /** Sessions tab: the tournament that's on now or coming up (or just finished). */
   function tournamentCard() {
     const today = todayISO();
-    const weekAgo = new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10);
-    const list = (state.tournaments || []).map((t) => ({ t, date: tournamentDate(t) })).filter((x) => x.date >= weekAgo);
+    // A finished night's cups stay up until the next session day comes round
+    // (or two weeks pass with no session); a newer cup takes their place sooner.
+    const twoWeeksAgo = new Date(Date.now() - 14 * 864e5).toISOString().slice(0, 10);
+    const sessionDays = (state.data ? state.data.sessions : []).map((s) => s.date);
+    const stillUp = (date) => date >= today || (date >= twoWeeksAgo && !sessionDays.some((d) => d > date && d <= today));
+    const list = (state.tournaments || []).map((t) => ({ t, date: tournamentDate(t) })).filter((x) => stillUp(x.date));
     if (!list.length) return '';
-    // the day to show: today, else the next one coming up, else the latest one this past week
+    // the day to show: today, else the next one coming up, else the latest past one
     const dates = [...new Set(list.map((x) => x.date))].sort();
     const day = dates.includes(today) ? today : (dates.find((d) => d > today) || dates[dates.length - 1]);
     // every tournament that day: the one being played first, finished ones after
