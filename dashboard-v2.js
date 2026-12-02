@@ -295,6 +295,7 @@
 
   function renderMonthly() {
     const section = $('#monthSection');
+    if (!section) return;   // a phone still holding last week's page
     const JA = window.JA;
     const today = localToday();
     const history = JA ? JA.history(buildSessions(state.rawRows, '', ''), today) : { months: [], titles: [] };
@@ -645,7 +646,7 @@
     state.players = buildPlayerStats(state.sessions);
 
     renderKpis(state.sessions, state.players, state.syncLabel);
-    try { renderMonthly(); } catch (e) { $('#monthSection').hidden = true; }
+    try { renderMonthly(); } catch (e) { const s = $('#monthSection'); if (s) s.hidden = true; }
     renderAllTimeGreats(state.players, state.sessions);
     renderCharts(state.players, state.sessions);
     renderTable(state.players);
@@ -678,7 +679,7 @@
       setDataSourceStatus('error');
       destroyCharts();
       $('#playerTableBody').innerHTML = '';
-      $('#monthSection').hidden = true;
+      if ($('#monthSection')) $('#monthSection').hidden = true;
       $('#allTimeGrid').innerHTML = '';
       ['#kpiSessions', '#kpiPlayers', '#kpiAvg'].forEach((sel) => { $(sel).textContent = '—'; });
       $('#kpiSync').textContent = state.syncLabel || '—';
