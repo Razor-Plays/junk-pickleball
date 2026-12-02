@@ -1,6 +1,6 @@
 (() => {
   const SHEET_ID = '1pe2SvzjhPTlWaRfMWkuXmErbjPWHGIEraELYhZxgAHA';
-  const BUILD_TAG = '2026-11-12.2';
+  const BUILD_TAG = '2026-12-02.1';
   // The manager app's sheet API also serves an attendance-only feed (no money).
   const API_URL = (window.JPB_CONFIG && window.JPB_CONFIG.apiUrl) || '';
   const CSV_URL = (sheetName) => `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(sheetName)}`;
@@ -16,7 +16,6 @@
     players: [],
     syncLabel: '—',
     dataSource: 'loading',
-    highlightFallback: null,
     charts: {},
   };
 
@@ -103,8 +102,6 @@
     return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: '2-digit' });
   }
 
-  const pct = (n) => `${(n * 100).toFixed(1)}%`;
-  const daysBetween = (a, b) => Math.max(0, Math.round((new Date(a) - new Date(b)) / 86400000));
 
   function formatNames(names) {
     if (!names.length) return '—';
@@ -288,250 +285,74 @@
     $('#kpiSync').textContent = syncLabel || '—';
   }
 
-  const NEWCOMER_DAYS = 90;
+  // ---- Monthly awards (awards.js): the last finished month, plus a roll of honour.
+  // Always worked out from every session, whatever the date filter says.
+  const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const monthName = (m) => MONTHS[Number(m.slice(5, 7)) - 1];
+  const monthLabel = (m) => `${monthName(m).slice(0, 3)} ${m.slice(0, 4)}`;
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const localToday = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
-  // First game ever for each player, from every row we have (ignores the date filter).
-  function firstEverDates() {
-    const first = new Map();
-    for (const r of state.rawRows) {
-      const cur = first.get(r.playerName);
-      if (!cur || r.sessionDate < cur) first.set(r.playerName, r.sessionDate);
+  function renderMonthly() {
+    const section = $('#monthSection');
+    const JA = window.JA;
+    const today = localToday();
+    const history = JA ? JA.history(buildSessions(state.rawRows, '', ''), today) : { months: [], titles: [] };
+    const latest = history.months[0];
+    section.hidden = !latest;
+    if (!latest) return;
+    const name = monthName(latest.month);
+    const names = (list) => esc(formatNames(list));
+    $('#monthTitle').textContent = `${name} Awards`;
+
+    const cards = [];
+    if (latest.potm) {
+      cards.push({ name: '🏆 Player of the Month', winner: names(latest.potm.names), stat: `${latest.potm.played} of ${latest.potm.of} sessions`,
+        note: latest.potm.perfect ? `Didn't miss a session in ${name}.` : `Most sessions in ${name}.` });
     }
-    return first;
-  }
-
-  // Players whose first game ever was in the 90 days before the latest session shown.
-  function newcomers(players, sessions) {
-    const latest = sessions[sessions.length - 1]?.date;
-    if (!latest) return [];
-    const first = firstEverDates();
-    return players
-      .map((p) => ({ ...p, firstEver: first.get(p.playerName) || p.firstAttendanceDate }))
-      .filter((p) => p.firstEver && daysBetween(latest, p.firstEver) <= NEWCOMER_DAYS);
-  }
-
-  // Someone who played in the last 3 sessions after missing at least 6 in a row.
-  function bestReturn(players, sessions) {
-    let best = null;
-    for (const p of players) {
-      const idx = [];
-      sessions.forEach((s, i) => { if (s.players?.includes(p.playerName)) idx.push(i); });
-      if (idx.length < 2) continue;
-      const last = idx[idx.length - 1];
-      if (last < sessions.length - 3) continue;
-      // walk back over the current run to find the gap before it
-      let k = idx.length - 1;
-      while (k > 0 && idx[k] - idx[k - 1] === 1) k -= 1;
-      if (k === 0) continue;
-      const gap = idx[k] - idx[k - 1] - 1;
-      if (gap >= 6 && (!best || gap > best.gap)) best = { player: p, gap, since: sessions[idx[k - 1]].date };
+    if (latest.improved) {
+      cards.push({ name: '📈 Most Improved', winner: names(latest.improved.names), stat: `${latest.improved.from} → ${latest.improved.to} sessions`,
+        note: `Biggest jump on ${monthName(JA.prevMonth(latest.month))}.` });
     }
-    return best;
-  }
-
-  function renderHighlights(players, sessions) {
-    const el = $('#highlightsGrid');
-    const recentWindow = Math.min(10, sessions.length);
-    const latestIndex = sessions.length - 1;
-    const latestDate = sessions[latestIndex]?.date;
-
-    const streak = topBy(players, (p) => p.currentStreak, { minValue: 1 });
-    const recent = topBy(players, (p) => p.last10, { minValue: 1 });
-    const bestNewMember = topBy(newcomers(players, sessions), (p) => p.totalAttended, { minValue: 1 });
-    const returned = bestReturn(players, sessions);
-    // needs 20 sessions in view, or "the 10 before" isn't a fair comparison
-    const rising = topBy(sessions.length >= 20 ? players.filter((p) => p.improveDelta > 0) : [], (p) => p.improveDelta, { minValue: 2 });
-
-    // Assumption: comeback watch = meaningful prior contributor (8+ sessions) absent for last 6 sessions.
-    const comebackPool = players
-      .map((p) => ({
-        ...p,
-        lastSeenIdx: sessions.findIndex((s) => s.date === p.lastAttendanceDate),
-      }))
-      .filter((p) => p.totalAttended >= 8 && p.lastSeenIdx >= 0 && (latestIndex - p.lastSeenIdx) >= 6)
-      .sort((a, b) => b.totalAttended - a.totalAttended || b.longestStreak - a.longestStreak);
-    const comeback = comebackPool[0];
-
-    const fallback = state.highlightFallback || {};
-
-    const hot = streak.leaders.length
-      ? { main: `${formatNames(streak.leaders.map((p) => p.playerName))} — ${streak.value} straight`, sub: 'Carrying the best active run right now.' }
-      : (fallback.hot || { main: 'No current candidate', sub: 'Waiting on more sessions in this range.' });
-    const active = recent.leaders.length
-      ? { main: `${formatNames(recent.leaders.map((p) => p.playerName))} — ${recent.value}/${recentWindow || 10}`, sub: 'Setting the pace in recent sessions.' }
-      : (fallback.active || { main: 'No current candidate', sub: 'Try widening the date filter.' });
-    // Third card: a real newcomer if there is one; otherwise the best return, otherwise who is on the rise.
-    const thirdCard = (() => {
-      if (bestNewMember.leaders.length) {
-        const p = bestNewMember.leaders[0];
-        return { title: '🌱 Newest Face', main: `${formatNames(bestNewMember.leaders.map((x) => x.playerName))} — ${bestNewMember.value} session${bestNewMember.value === 1 ? '' : 's'} so far`, sub: `First session ${formatDate(p.firstEver)}. Welcome to the group.` };
-      }
-      if (returned) {
-        return { title: '🙌 Welcome Back', main: `${returned.player.playerName} — back after ${returned.gap} sessions away`, sub: `Last played ${formatDate(returned.since)} before returning.` };
-      }
-      if (rising.leaders.length) {
-        return { title: '📈 On the Rise', main: `${formatNames(rising.leaders.map((p) => p.playerName))} — +${rising.value} sessions`, sub: 'Last 10 sessions compared with the 10 before.' };
-      }
-      return { title: '🌱 Newest Face', main: 'Nobody new lately', sub: `No first-timers in the last ${NEWCOMER_DAYS} days. Bring a friend!` };
-    })();
-    const comebackCard = (() => {
-      if (comeback) {
-        const missingWeeks = latestDate ? Math.max(1, Math.round(daysBetween(latestDate, comeback.lastAttendanceDate) / 7)) : 0;
-        return {
-          main: `${comeback.playerName} — Missing for ${missingWeeks} week${missingWeeks === 1 ? '' : 's'}`,
-          sub: `Last seen ${formatDate(comeback.lastAttendanceDate)}. Ready for a return.`,
-        };
-      }
-      return fallback.comeback || { main: 'No current candidate', sub: 'Waiting for a clear comeback storyline.' };
-    })();
-
-    const cards = [
-      { title: '🔥 Hot Streak', ...hot },
-      { title: '🎯 Most Active (Last 10)', ...active },
-      thirdCard,
-      { title: '👀 Comeback Watch', ...comebackCard },
-    ];
-
-    el.innerHTML = cards.map((c) => `
-      <article class="story-card">
-        <div class="story-title">${c.title}</div>
-        <div class="story-main">${c.main}</div>
-        <div class="story-sub">${c.sub}</div>
-      </article>
-    `).join('');
-  }
-
-  function computeHighlightFallback() {
-    if (!state.rawRows.length) {
-      state.highlightFallback = null;
-      return;
+    if (latest.back) {
+      cards.push({ name: '🙌 Welcome Back', winner: names(latest.back.names), stat: `${latest.back.played} of ${latest.back.of} sessions`,
+        note: `Back after ${latest.back.away} session${latest.back.away === 1 ? '' : 's'} away.` });
     }
-    const allSessions = buildSessions(state.rawRows, '', '');
-    const maxDate = allSessions[allSessions.length - 1]?.date;
-    if (!maxDate) return;
-    const from = new Date(new Date(maxDate).getTime() - (30 * 86400000)).toISOString().slice(0, 10);
-    const baselineSessions = buildSessions(state.rawRows, from, maxDate);
-    const baselinePlayers = buildPlayerStats(baselineSessions);
-    if (!baselineSessions.length || !baselinePlayers.length) return;
-
-    const recentWindow = Math.min(10, baselineSessions.length);
-    const latestIndex = baselineSessions.length - 1;
-    const latestDate = baselineSessions[latestIndex]?.date;
-    const streak = topBy(baselinePlayers, (p) => p.currentStreak, { minValue: 1 });
-    const recent = topBy(baselinePlayers, (p) => p.last10, { minValue: 1 });
-    const comebackPool = baselinePlayers
-      .map((p) => ({ ...p, lastSeenIdx: baselineSessions.findIndex((s) => s.date === p.lastAttendanceDate) }))
-      .filter((p) => p.totalAttended >= 8 && p.lastSeenIdx >= 0 && (latestIndex - p.lastSeenIdx) >= 6)
-      .sort((a, b) => b.totalAttended - a.totalAttended || b.longestStreak - a.longestStreak);
-    const comeback = comebackPool[0];
-    const missingWeeks = comeback && latestDate ? Math.max(1, Math.round(daysBetween(latestDate, comeback.lastAttendanceDate) / 7)) : 0;
-
-    state.highlightFallback = {
-      hot: streak.leaders.length ? {
-        main: `${formatNames(streak.leaders.map((p) => p.playerName))} — ${streak.value} straight`,
-        sub: 'Carrying the best active run right now.',
-      } : null,
-      active: recent.leaders.length ? {
-        main: `${formatNames(recent.leaders.map((p) => p.playerName))} — ${recent.value}/${recentWindow || 10}`,
-        sub: 'Setting the pace in recent sessions.',
-      } : null,
-      comeback: comeback ? {
-        main: `${comeback.playerName} — Missing for ${missingWeeks} week${missingWeeks === 1 ? '' : 's'}`,
-        sub: `Last seen ${formatDate(comeback.lastAttendanceDate)}. Ready for a return.`,
-      } : null,
-    };
-  }
-
-  function renderAwards(players, sessions) {
-    const el = $('#awardsGrid');
-    const hasHistory20 = sessions.length >= 20;
-    const mostRegular = topBy(players, (p) => p.totalAttended, { minValue: 1 });
-    const improvedPool = hasHistory20 ? players.filter((p) => p.improveDelta > 0) : [];
-    const mostImproved = topBy(improvedPool, (p) => p.improveDelta, { minValue: 1 });
-    const mostConsistent = topBy(players.filter((p) => p.totalAttended >= 8), (p) => Number((p.attendanceRate * 100).toFixed(1)), { minValue: 1 });
-    const bestNewMemberAward = topBy(newcomers(players, sessions), (p) => p.totalAttended, { minValue: 1 });
-
-    // Assumption: Fast Starter = best attendance in first 5 sessions after joining, later joiners only.
-    const fastStarterPool = players.map((p) => {
-      const firstIdx = sessions.findIndex((s) => s.date === p.firstAttendanceDate);
-      const windowStart = Math.max(0, firstIdx);
-      const windowEnd = Math.min(sessions.length, windowStart + 5);
-      const eligible = Math.max(1, windowEnd - windowStart);
-      let attended = 0;
-      for (let i = windowStart; i < windowEnd; i += 1) {
-        if (sessions[i]?.players?.includes(p.playerName)) attended += 1;
-      }
-      return { ...p, firstIdx, fastStarterScore: attended / eligible, fastStarterCount: attended };
-    }).filter((p) => p.fastStarterCount >= 3 && p.firstIdx >= Math.max(8, sessions.length - 24));
-    const fastStarter = topBy(fastStarterPool, (p) => p.fastStarterScore, { minValue: 0.2 });
-
-    const maxTotal = Math.max(1, ...players.map((p) => p.totalAttended));
-    const mostRegularName = mostRegular.leaders[0]?.playerName;
-    // Assumption: Quiet Contributor favors balanced strength (rate + volume + recent form) while avoiding headline winners if possible.
-    const quietPool = players
-      .filter((p) => p.totalAttended >= 10 && p.attendanceRate >= 0.45 && p.last10 >= 3)
-      .map((p) => ({
-        ...p,
-        quietScore: 0.45 * p.attendanceRate + 0.35 * (p.totalAttended / maxTotal) + 0.2 * (p.last10 / 10),
-      }))
-      .sort((a, b) => b.quietScore - a.quietScore);
-    const quietWinner = quietPool.find((p) => ![mostRegularName].includes(p.playerName)) || quietPool[0];
-
-    const awards = [
-      {
-        name: 'Most Regular Player',
-        winner: formatNames(mostRegular.leaders.map((p) => p.playerName)),
-        stat: `${mostRegular.value || 0} sessions`,
-        note: 'Still setting the pace.',
-      },
-      {
-        name: 'Most Improved',
-        winner: formatNames(mostImproved.leaders.map((p) => p.playerName)),
-        stat: `${mostImproved.value ? `+${mostImproved.value}` : '+0'} vs previous 10`,
-        note: 'Best jump from previous 10 to last 10.',
-      },
-      {
-        name: 'Fast Starter',
-        winner: formatNames(fastStarter.leaders.map((p) => p.playerName)),
-        stat: fastStarter.leaders.length ? `${pct(fastStarter.value)} in first 5` : '—',
-        note: 'Best first five sessions after joining.',
-      },
-      {
-        name: 'Best New Member',
-        winner: formatNames(bestNewMemberAward.leaders.map((p) => p.playerName)),
-        stat: bestNewMemberAward.leaders.length ? `${bestNewMemberAward.value} sessions since joining` : '—',
-        note: `Most games among players who joined in the last ${NEWCOMER_DAYS} days.`,
-      },
-      {
-        name: 'Quiet Contributor',
-        winner: quietWinner?.playerName || '—',
-        stat: quietWinner ? `${pct(quietWinner.attendanceRate)} rate • ${quietWinner.last10}/10 recent` : '—',
-        note: 'Consistent impact without the spotlight.',
-      },
-      {
-        name: 'Most Consistent Presence',
-        winner: formatNames(mostConsistent.leaders.map((p) => p.playerName)),
-        stat: `${mostConsistent.value ? mostConsistent.value.toFixed(1) : '0.0'}% rate`,
-        note: 'Best attendance rate among regulars.',
-      },
-    ];
-
-    // An award nobody qualifies for is left out, not shown as a blank card.
-    el.innerHTML = awards.filter((a) => a.winner && a.winner !== '—').map((a) => `
+    $('#monthGrid').innerHTML = cards.map((c) => `
       <article class="award-card">
-        <div class="award-name">${a.name}</div>
-        <div class="award-winner">${a.winner}</div>
-        <div class="award-stat">${a.stat}</div>
-        <div class="award-note">${a.note}</div>
-      </article>
-    `).join('');
+        <div class="award-name">${c.name}</div>
+        <div class="award-winner">${c.winner}</div>
+        <div class="award-stat">${c.stat}</div>
+        <div class="award-note">${c.note}</div>
+      </article>`).join('');
+    const thisMonth = today.slice(0, 7);
+    const next = thisMonth.slice(5) === '12' ? `${Number(thisMonth.slice(0, 4)) + 1}-01` : `${thisMonth.slice(0, 5)}${String(Number(thisMonth.slice(5)) + 1).padStart(2, '0')}`;
+    $('#monthNext').textContent = `${monthName(thisMonth)}'s winners are crowned on 1 ${monthName(next)}.`;
+
+    // roll of honour: who has the most Player of the Month titles, then every month
+    const medals = ['🥇', '🥈', '🥉'];
+    let rank = 0;
+    const top = history.titles.slice(0, 5).map((x, i, all) => {
+      if (i === 0 || x.count !== all[i - 1].count) rank = i;
+      return `<div class="cup-row"><span class="honour-medal">${medals[rank] || '🎖️'}</span><div class="grow"><span class="nm">${esc(x.name)}</span></div><b>${x.count} title${x.count === 1 ? '' : 's'}</b></div>`;
+    }).join('');
+    const past = history.months.map((m) => {
+      const extra = [m.improved ? `📈 ${names(m.improved.names)}` : '', m.back ? `🙌 ${names(m.back.names)}` : ''].filter(Boolean).join(' · ');
+      return `<div class="cup-row"><span class="honour-month">${monthLabel(m.month)}</span><div class="grow">
+        <span class="nm">${m.potm ? names(m.potm.names) : '—'}</span>
+        ${extra ? `<div class="sub">${extra}</div>` : ''}</div>${m.potm ? `<span class="honour-count">${m.potm.played}/${m.potm.of}</span>` : ''}</div>`;
+    }).join('');
+    $('#monthHonour').innerHTML = `
+      <h2>Player of the Month Titles</h2>
+      <div class="cup-card">${top}
+        <details class="honour-past"><summary>Every month's winners (${history.months.length})</summary><div class="honour-key">📈 Most Improved · 🙌 Welcome Back</div>${past}</details>
+      </div>`;
   }
 
   // ---- Junk Cup: only cups with a winner count. Uses app/tournament.js (window.PT).
   function renderJunkCup() {
     const section = $('#cupSection');
     const PT = window.PT;
-    const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
     const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     const nice = (iso) => { const [y, m, d] = iso.split('-').map(Number); return `${d} ${MON[m - 1]} ${y}`; };
     const cups = (state.cups || []).filter(() => PT).map((t) => ({ t, podium: PT.podium(t) }))
@@ -586,11 +407,36 @@
     }).join('');
   }
 
-  function renderAllTimeGreats(players) {
+  function renderAllTimeGreats(players, sessions) {
     const el = $('#allTimeGrid');
     const streakLegend = topBy(players, (p) => p.longestStreak, { minValue: 1 });
     const grinder = topBy(players, (p) => p.totalAttended, { minValue: 1 });
     const core5 = [...players].sort((a, b) => b.totalAttended - a.totalAttended).slice(0, 5);
+
+    // Hot Streak: the longest run still going, and who is chasing it.
+    const hot = topBy(players, (p) => p.currentStreak, { minValue: 2 });
+    const chasing = hot.leaders.length ? topBy(players.filter((p) => p.currentStreak < hot.value), (p) => p.currentStreak, { minValue: 2 }) : { leaders: [] };
+    const hotCard = hot.leaders.length ? `
+      <article class="legacy-card hot">
+        <div class="legacy-label">⚡ Hot Streak</div>
+        <div class="legacy-name">${formatNames(hot.leaders.map((p) => p.playerName))}</div>
+        <div class="legacy-stat">${hot.value} straight</div>
+        <div class="legacy-sub">${chasing.leaders.length ? `Longest run going. Chasing: ${formatNames(chasing.leaders.map((p) => p.playerName))}, ${chasing.value} straight.` : 'Longest run going right now.'}</div>
+      </article>` : '';
+
+    // Milestone Watch: whoever is closest to their next 25 sessions, among people still turning up.
+    const lastDates = [...new Set(sessions.map((s) => s.date))].slice(-6);
+    const closing = players.filter((p) => lastDates.includes(p.lastAttendanceDate))
+      .map((p) => ({ ...p, target: (Math.floor(p.totalAttended / 25) + 1) * 25 }))
+      .map((p) => ({ ...p, toGo: p.target - p.totalAttended }));
+    const mile = topBy(closing, (p) => -p.toGo);
+    const mileCard = mile.leaders.length ? `
+      <article class="legacy-card mile">
+        <div class="legacy-label">🎯 Milestone Watch</div>
+        <div class="legacy-name">${formatNames(mile.leaders.map((p) => p.playerName))}</div>
+        <div class="legacy-stat">${-mile.value} to go</div>
+        <div class="legacy-sub">Next stop: ${formatNames(mile.leaders.map((p) => `${p.target} sessions`).filter((x, i, all) => all.indexOf(x) === i))}.</div>
+      </article>` : '';
 
     el.innerHTML = `
       <article class="legacy-card iron">
@@ -615,6 +461,7 @@
     }).join('')}
         </ol>
       </article>
+      ${hotCard}${mileCard}
     `;
   }
 
@@ -798,9 +645,8 @@
     state.players = buildPlayerStats(state.sessions);
 
     renderKpis(state.sessions, state.players, state.syncLabel);
-    renderHighlights(state.players, state.sessions);
-    renderAwards(state.players, state.sessions);
-    renderAllTimeGreats(state.players);
+    try { renderMonthly(); } catch (e) { $('#monthSection').hidden = true; }
+    renderAllTimeGreats(state.players, state.sessions);
     renderCharts(state.players, state.sessions);
     renderTable(state.players);
   }
@@ -814,7 +660,6 @@
       const { attendanceRows, metaRows, sourceMode, sourceDetail } = await loadSheetsData();
       state.rawRows = inferRows(attendanceRows);
       state.syncLabel = readLastSyncLabel(metaRows);
-      computeHighlightFallback();
       setDataSourceStatus(sourceMode, sourceDetail);
 
       if (!state.rawRows.length) {
@@ -833,8 +678,7 @@
       setDataSourceStatus('error');
       destroyCharts();
       $('#playerTableBody').innerHTML = '';
-      $('#highlightsGrid').innerHTML = '';
-      $('#awardsGrid').innerHTML = '';
+      $('#monthSection').hidden = true;
       $('#allTimeGrid').innerHTML = '';
       ['#kpiSessions', '#kpiPlayers', '#kpiAvg'].forEach((sel) => { $(sel).textContent = '—'; });
       $('#kpiSync').textContent = state.syncLabel || '—';

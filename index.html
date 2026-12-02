@@ -104,6 +104,17 @@
     .legacy-sub{font-size:12px;margin-top:4px;opacity:.9}
     .core-card{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-top:5px solid var(--yellow)}
     .core-card .legacy-sub{color:var(--muted);opacity:1}
+    .legacy-card.hot{background:#092D4A;color:#FFF6E5}
+    .legacy-card.mile{background:#FFC83D;color:#092D4A}
+    .month-next{margin:8px 2px 0;font-size:12px;color:var(--muted)}
+    .month-honour h2{margin-top:16px}
+    .honour-medal{font-size:18px;width:24px;text-align:center}
+    .honour-month{flex:none;width:64px;font-size:12px;font-weight:800;color:var(--muted)}
+    .honour-count{font-size:12px;font-weight:700;color:var(--muted);font-variant-numeric:tabular-nums}
+    .honour-past{border-top:1px solid var(--line)}
+    .honour-past summary{cursor:pointer;padding:11px 0;font-size:13px;font-weight:700;color:var(--accent-ink)}
+    .honour-past .sub{font-size:12px;color:var(--muted)}
+    .honour-key{font-size:11.5px;color:var(--muted);padding:0 0 8px}
     .core-list{margin:8px 0 0;padding:0;list-style:none}
     .core-list li{display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px dashed var(--line);font-size:14px}
     .core-list li:last-child{border-bottom:none}
@@ -170,6 +181,7 @@
       .top-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
       .award-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
       .legacy-grid{grid-template-columns:1fr 1fr 1.3fr}
+      .legacy-grid .core-card{grid-column:3;grid-row:1 / span 2}
       .core-card{justify-content:flex-start}
       .chartbox{height:300px}
     }
@@ -220,14 +232,11 @@
       </div>
     </section>
 
-    <section class="top-section">
-      <h2>Highlights</h2>
-      <div id="highlightsGrid" class="top-grid"></div>
-    </section>
-
-    <section class="top-section">
-      <h2>Awards</h2>
-      <div id="awardsGrid" class="award-grid"></div>
+    <section class="top-section" id="monthSection" hidden>
+      <h2 id="monthTitle">Monthly Awards</h2>
+      <div id="monthGrid" class="award-grid"></div>
+      <div id="monthNext" class="month-next"></div>
+      <div id="monthHonour" class="month-honour"></div>
     </section>
 
     <section class="top-section">
@@ -281,6 +290,7 @@
 
   <script src="./app/config.js"></script>
   <script src="./app/tournament.js"></script>
+  <script src="./awards.js"></script>
   <script src="./dashboard-v2.js"></script>
 </body>
 </html>
